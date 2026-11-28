@@ -22,5 +22,15 @@
 
 4. `GlobalKey<FormState>` memberi tombol **Simpan** akses ke state formulir. `validate()` menjalankan `validator` pada setiap kolom dan menampilkan pesan di kolom yang belum valid. Dialog baru muncul jika semua kolom lolos. Contohnya, tahun selesai `2023` ditolak jika tahun mulai `2024`. Papan ketik angka membantu pengguna memasukkan tahun, tetapi tidak bisa memastikan format empat digit atau memeriksa urutan kedua tahun.
 
+### Assignment 9
+
+1. `@JsonSerializable(fieldRename: FieldRename.snake)` memetakan properti model Dart seperti `startYear` ke kunci DRF `start_year` di satu tempat. Widget menangani objek `Education`, sehingga tidak perlu menulis ulang nama kunci untuk setiap permintaan. Kalau widget keliru mengirim `startYear`, DRF tidak menerima nilai untuk `start_year` dan bisa membalas 400. `@JsonKey(includeToJson: false)` tetap membaca `id` dari respons, tetapi tidak mengirimkannya ketika membuat entri, karena UUID ditetapkan server. Metadata bintang juga hanya dibaca dari respons.
+
+2. Future daftar dibuat di `initState()` agar rebuild tidak memicu GET lagi. Future baru dibuat saat pengguna menyegarkan daftar, mencoba lagi, atau kembali dari penyimpanan yang berhasil. `ApiException` mempertahankan status HTTP: 401 berarti sesi perlu dibersihkan dan pengguna diminta login lagi, sedangkan 403 berarti akun tidak punya izin. Mengembalikan `null` akan menghilangkan perbedaan antara gagal mengambil data dan daftar yang memang kosong.
+
+3. `SessionAuthentication` mengenali pengguna lewat cookie sesi Django dan memeriksa CSRF untuk permintaan yang mengubah data. `TokenAuthentication` mengenali pengguna lewat header `Authorization: Token <key>`. Flutter menyimpan token di memori dan mengirimkannya saat menulis; daftar dan detail tetap publik. Backend mempertahankan sesi supaya halaman web dan browsable API yang sudah memakai sesi serta CSRF tetap berjalan. Token valid membuktikan identitas, tetapi izin Django tetap menentukan siapa yang bisa menambah data.
+
+4. Job `build` memakai Very Good Workflows untuk memasang dependensi, menjalankan generator, mengecek format Dart dan analisis statis, serta menjalankan tes dengan laporan cakupan. Job `build_apk` menunggu job tersebut berhasil, menghasilkan ulang kode, membangun APK rilis dan mengunggahnya sebagai `app-release-apk`. Berkas `*.g.dart` diabaikan Git karena bisa dibuat ulang dari model dan dependensi terkunci. CI menjalankan generator sebelum analisis dan build agar kode hasil generasi sesuai dengan sumbernya.
+
 ### AI Disclosure
 --
