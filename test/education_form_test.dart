@@ -1,7 +1,34 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:myportofolio_mobile/main.dart';
 import 'package:myportofolio_mobile/screens/education_form.dart';
+import 'package:myportofolio_mobile/screens/login_screen.dart';
+import 'package:myportofolio_mobile/services/api_client.dart';
+
+http.Response _json(Object data, [int status = 200]) => http.Response(
+  jsonEncode(data),
+  status,
+  headers: {'content-type': 'application/json; charset=utf-8'},
+);
+
+Future<void> _start(
+  WidgetTester tester,
+  Future<http.Response> Function(http.Request) handle,
+) async {
+  final api = ApiClient(client: MockClient(handle));
+  addTearDown(api.close);
+  await tester.pumpWidget(MyApp(apiClient: api));
+}
+
+Future<void> _login(WidgetTester tester) async {
+  await _enter(tester, 'Username', 'owner');
+  await _enter(tester, 'Password', 'test-password');
+  await _tap(tester, find.widgetWithText(FilledButton, 'Login'));
+}
 
 Finder _field(String label) => find.byWidgetPredicate(
   (widget) => widget is TextField && widget.decoration?.labelText == label,
@@ -22,11 +49,33 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
 }
 
 void main() {
+  testWidgets('Daftar dari drawer bisa dicoba ulang tanpa login', (
+    tester,
+  ) async {
+    var requests = 0;
+    await _start(tester, (request) async {
+      expect(request.method, 'GET');
+      expect(request.url.path, '/api/v1/educations/');
+      expect(request.headers['authorization'], isNull);
+      return ++requests == 1 ? _json({}, 503) : _json([]);
+    });
+
+    await _tap(tester, find.byType(DrawerButton));
+    await _tap(tester, find.text('View Education'));
+    expect(find.text('Daftar pendidikan gagal dimuat.'), findsOneWidget);
+    await _tap(tester, find.text('Coba lagi'));
+    expect(find.text('Belum ada riwayat pendidikan.'), findsOneWidget);
+    expect(find.byType(RefreshIndicator), findsOneWidget);
+    expect(requests, 2);
+  });
+
   testWidgets('Kartu pendidikan membuka form dan Back kembali ke Home', (
     tester,
   ) async {
-    await tester.pumpWidget(const MyApp());
+    await _start(tester, (_) async => _json({'token': 'owner-token'}));
     await _tap(tester, find.text('Tambah Pendidikan'));
+    expect(find.byType(LoginScreen), findsOneWidget);
+    await _login(tester);
     expect(find.byType(EducationFormPage), findsOneWidget);
 
     await tester.binding.handlePopRoute();
@@ -38,9 +87,11 @@ void main() {
   testWidgets('Drawer membuka form pendidikan dan Home kembali ke menu', (
     tester,
   ) async {
-    await tester.pumpWidget(const MyApp());
+    await _start(tester, (_) async => _json({'token': 'owner-token'}));
     await _tap(tester, find.byType(DrawerButton));
     await _tap(tester, find.text('Add Education'));
+    expect(find.byType(LoginScreen), findsOneWidget);
+    await _login(tester);
     final educationForm = find.byType(EducationFormPage);
     expect(educationForm, findsOneWidget);
     expect(Navigator.of(tester.element(educationForm)).canPop(), isFalse);
@@ -85,7 +136,37 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetViewInsets);
 
-      await tester.pumpWidget(const MaterialApp(home: EducationFormPage()));
+      var postCount = 0;
+      var getCount = 0;
+      Map<String, dynamic>? saved;
+      await _start(tester, (request) async {
+        if (request.url.path == '/api/v1/auth/token/') {
+          return _json({'token': 'owner-token'});
+        }
+        expect(request.url.path, '/api/v1/educations/');
+        if (request.method == 'GET') {
+          expect(request.headers['authorization'], isNull);
+          getCount++;
+          return _json([?saved]);
+        }
+        expect(request.method, 'POST');
+        expect(request.headers['authorization'], 'Token owner-token');
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        expect(body, {
+          'institution': 'Universitas Indonesia',
+          'degree': 'S1 Ilmu Komputer',
+          'start_year': '2024',
+          'end_year': '2028',
+          'description': 'Mempelajari pengembangan aplikasi.',
+        });
+        if (++postCount == 1) return _json({'detail': 'Invalid token.'}, 401);
+        saved = {'id': 'server-id', ...body, 'star_count': 2};
+        return _json(saved!, 201);
+      });
+      await _tap(tester, find.text('Lihat Pendidikan'));
+      expect(find.text('Belum ada riwayat pendidikan.'), findsOneWidget);
+      await _tap(tester, find.byTooltip('Tambah Pendidikan'));
+      await _login(tester);
       await _enter(tester, 'Nama Institusi', 'Universitas Indonesia');
       await _enter(tester, 'Jurusan / Jenjang', 'S1 Ilmu Komputer');
       await _enter(tester, 'Tahun Mulai', '2024');
@@ -101,12 +182,20 @@ void main() {
         findsOneWidget,
       );
       expect(find.byType(AlertDialog), findsNothing);
+      expect(postCount, 0);
 
       await _enter(tester, 'Tahun Selesai', '2028');
-      await _tap(tester, find.text('Simpan'));
-      expect(find.byType(AlertDialog), findsOneWidget);
       tester.view.resetViewInsets();
       await tester.pumpAndSettle();
+      await _tap(tester, find.text('Simpan'));
+      expect(
+        find.text('Sesi berakhir. Silakan login kembali.'),
+        findsOneWidget,
+      );
+      await _login(tester);
+      expect(postCount, 1);
+      await _tap(tester, find.text('Simpan'));
+      expect(find.byType(AlertDialog), findsOneWidget);
 
       expect(
         find.text('Nama institusi: Universitas Indonesia'),
@@ -119,16 +208,12 @@ void main() {
         find.text('Deskripsi: Mempelajari pengembangan aplikasi.'),
         findsOneWidget,
       );
-      await _tap(tester, find.text('Tutup'));
-      expect(find.byType(AlertDialog), findsNothing);
-      expect(
-        tester.widget<TextField>(_field('Tahun Selesai')).controller!.text,
-        '2028',
-      );
-
-      await _tap(tester, find.byType(SwitchListTile));
-      await _tap(tester, find.text('Simpan'));
-      expect(find.text('Tahun selesai: Sekarang'), findsOneWidget);
+      await _tap(tester, find.text('Lihat Daftar'));
+      expect(getCount, 2);
+      await _tap(tester, find.text('Universitas Indonesia'));
+      expect(find.text('Detail Pendidikan'), findsOneWidget);
+      expect(find.text('Bintang: 2'), findsOneWidget);
+      expect(find.text('ID: server-id'), findsOneWidget);
     },
   );
 }
